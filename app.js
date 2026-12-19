@@ -1,198 +1,54 @@
 (() => {
-  const $ = (selector, root = document) => root.querySelector(selector);
-  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-  const STORE_KEY = 'kindred-wellbeing-v1';
-  const questions = [
-    { title: 'How often have you felt overwhelmed by stress?', help: 'Think about the past week.', answers: ['Rarely — I’ve felt mostly at ease', 'Some days, but I can work through it', 'More days than not', 'Almost every day', 'It’s been with me nearly all the time'] },
-    { title: 'How often have you had trouble getting enough restful sleep?', help: 'Think about your sleep quality, not just the hours.', answers: ['Rarely — I usually wake feeling rested', 'Some nights', 'Several nights this week', 'Most nights', 'Almost every night'] },
-    { title: 'How often has your workload felt like too much to manage?', help: 'Include classes, work, and everything else on your plate.', answers: ['Rarely — it feels manageable', 'Some days, but I can catch up', 'Often, I’m having trouble keeping up', 'Most days, I feel behind', 'Nearly all the time, I feel buried'] },
-    { title: 'How often have you felt disconnected from your studies?', help: 'It’s okay if motivation comes and goes.', answers: ['Rarely — I feel engaged', 'Now and then', 'Several days this week', 'Most days', 'Nearly all the time'] },
-    { title: 'How often have you struggled to recharge, even after a break?', help: 'Rest and recovery count as part of the picture.', answers: ['Rarely — I can usually recharge', 'Now and then', 'It’s been harder this week', 'Most breaks haven’t helped much', 'I haven’t felt recharged at all'] },
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const KEY = 'kindred-wellbeing-v2';
+  const today = new Date(); today.setHours(0,0,0,0);
+  const iso = d => new Date(d).toISOString().slice(0,10);
+  const shift = (d,n) => { const x = new Date(d); x.setDate(x.getDate()+n); return x; };
+  const weekStart = d => { const x = new Date(d); x.setDate(x.getDate()-(x.getDay()+6)%7); x.setHours(0,0,0,0); return x; };
+  const fmt = (d,opts={month:'short',day:'numeric'}) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined,opts);
+  const seeded = () => ({name:'Alex Morgan',role:'student',history:[{score:43,date:iso(shift(today,-42))},{score:38,date:iso(shift(today,-35))},{score:47,date:iso(shift(today,-28))},{score:40,date:iso(shift(today,-21))},{score:36,date:iso(shift(today,-14))},{score:41,date:iso(shift(today,-7))},{score:32,date:iso(today)}],events:[]});
+  let state; try { state=JSON.parse(localStorage.getItem(KEY)) || seeded(); } catch { state=seeded(); }
+  if(!state.events)state.events=[]; if(!state.history)state.history=seeded().history;
+  let weekOffset=0,qIndex=0,qAnswers=[],toastTimer;
+  const qs=[
+    ['How often have you felt overwhelmed by stress?','Think about the past week.',['Rarely — I’ve felt mostly at ease','Some days, but I can work through it','More days than not','Almost every day','It’s been with me nearly all the time']],
+    ['How often have you had trouble getting enough restful sleep?','Think about your sleep quality, not just the hours.',['Rarely — I usually wake feeling rested','Some nights','Several nights this week','Most nights','Almost every night']],
+    ['How often has your workload felt like too much to manage?','Include classes, work, and everything else on your plate.',['Rarely — it feels manageable','Some days, but I can catch up','Often, I’m having trouble keeping up','Most days, I feel behind','Nearly all the time, I feel buried']],
+    ['How often have you felt disconnected from your studies?','It’s okay if motivation comes and goes.',['Rarely — I feel engaged','Now and then','Several days this week','Most days','Nearly all the time']],
+    ['How often have you struggled to recharge, even after a break?','Rest and recovery count as part of the picture.',['Rarely — I can usually recharge','Now and then','It’s been harder this week','Most breaks haven’t helped much','I haven’t felt recharged at all']]
   ];
-  const sampleHistory = [
-    { score: 43, date: daysAgo(42), label: '6 weeks ago' }, { score: 38, date: daysAgo(35), label: '5 weeks ago' },
-    { score: 47, date: daysAgo(28), label: '4 weeks ago' }, { score: 40, date: daysAgo(21), label: '3 weeks ago' },
-    { score: 36, date: daysAgo(14), label: '2 weeks ago' }, { score: 41, date: daysAgo(7), label: 'Last week' },
-    { score: 32, date: todayISO(), label: 'Today' },
-  ];
-  function daysAgo(n) { const d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); }
-  function todayISO() { return new Date().toISOString().slice(0, 10); }
-  function readStore() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(STORE_KEY));
-      if (raw && Array.isArray(raw.history)) return { ...raw, history: raw.history };
-    } catch (_) { /* Use the local demo profile when storage is unavailable. */ }
-    return { name: 'Alex Morgan', email: 'alex@kindred.demo', role: 'student', history: sampleHistory, custom: false };
-  }
-  let state = readStore();
-  if (!state.history.length) state.history = sampleHistory.slice(-1);
-  let questionIndex = 0;
-  let answers = [];
-  let authMode = 'login';
-  let toastTimer;
-  let breathTimer;
-  const descriptions = {
-    Low: { headline: 'You’re finding<br>your rhythm.', description: 'Keep protecting the small things that help you feel like you.', tipTitle: 'Rest is part of<br>the plan.', tipBody: 'You don’t have to earn a break. Try a short walk between study sessions today.' },
-    Moderate: { headline: 'A lot is on<br>your plate.', description: 'A small reset today can make the next step feel more manageable.', tipTitle: 'Make room for<br>one small win.', tipBody: 'Choose one task to finish, then let yourself take a proper break. Progress can be gentle.' },
-    High: { headline: 'You deserve<br>some support.', description: 'You don’t need to carry all of this by yourself. Reaching out is a good next step.', tipTitle: 'You don’t have<br>to do this alone.', tipBody: 'Consider talking with someone you trust or a campus counsellor. You deserve care and support.' },
-  };
-  function persist() {
-    try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(state));
-      if (state.custom && state.email) localStorage.setItem(`${STORE_KEY}:user:${state.email}`, JSON.stringify(state));
-    } catch (_) {}
-  }
-  function currentScore() { return state.history[state.history.length - 1]?.score ?? 32; }
-  function level(score) { return score <= 35 ? 'Low' : score <= 55 ? 'Moderate' : 'High'; }
-  function dateLabel(date) {
-    const d = new Date(`${date}T12:00:00`), now = new Date();
-    if (d.toDateString() === now.toDateString()) return 'Today';
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  }
-  function render() {
-    const score = currentScore(), currentLevel = level(score), copy = descriptions[currentLevel];
-    $('#userName').textContent = state.name || 'Student';
-    $('#userAvatar').textContent = (state.name || 'S').trim().charAt(0).toUpperCase();
-    $('#userRole').textContent = state.role === 'admin' ? 'Counsellor account' : 'Student account';
-    $('#roleSwitchLabel').textContent = state.role === 'admin' ? 'Counsellor view' : 'Student view';
-    $('#todayLabel').textContent = new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-    $('#latestScore').textContent = score;
-    $('#scoreRing').style.background = `conic-gradient(${currentLevel === 'Low' ? '#8aa88b' : currentLevel === 'Moderate' ? '#d1ad61' : '#c77d6f'} 0deg ${Math.round(score / 75 * 360)}deg,#edf0e9 ${Math.round(score / 75 * 360)}deg 360deg)`;
-    $('#levelTag').className = `level-tag ${currentLevel.toLowerCase()}`;
-    $('#levelText').textContent = currentLevel.toUpperCase();
-    $('#scoreHeadline').innerHTML = copy.headline;
-    $('#scoreDescription').textContent = copy.description;
-    $('#tipTitle').innerHTML = copy.tipTitle;
-    $('#tipBody').textContent = copy.tipBody;
-    $('#lastCheckin').textContent = `Last check-in · ${dateLabel(state.history.at(-1)?.date || todayISO())}`;
-    const history = state.history.slice(-7);
-    $('#chartLabels').innerHTML = history.map(item => `<span>${escapeHtml(dateLabel(item.date).toUpperCase())}</span>`).join('');
-    $('#historyLabels').innerHTML = state.history.map(item => `<span>${escapeHtml(dateLabel(item.date).toUpperCase())}</span>`).join('');
-    $('#historyCount').textContent = `${state.history.length} check-in${state.history.length === 1 ? '' : 's'}`;
-    $('#historyList').innerHTML = [...state.history].reverse().map(item => `<div class="history-row"><div class="history-row-main"><i class="history-row-dot" style="background:${colorFor(level(item.score))}"></i><div><strong>${escapeHtml(dateLabel(item.date))}</strong><small>${escapeHtml(level(item.score))} pulse · A moment for you</small></div></div><div class="history-score" style="color:${colorFor(level(item.score))}">${item.score}<small style="font-size:9px;color:#98a198;font-weight:500"> / 75</small></div></div>`).join('') || '<div class="empty-history">Your check-ins will appear here.</div>';
-    const navIsAdmin = state.role === 'admin';
-    $('#homePage').classList.toggle('active', !navIsAdmin && activePage === 'home');
-    if (navIsAdmin) { $$('.page-section').forEach(p => p.classList.remove('active')); $('#adminPage').classList.add('active'); $('#pageTitle').textContent = 'Counsellor overview'; }
-    drawCharts();
-  }
-  function colorFor(lvl) { return lvl === 'Low' ? '#749477' : lvl === 'Moderate' ? '#c29a4a' : '#b96d60'; }
-  function escapeHtml(value) { return String(value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])); }
-  function drawChart(canvas, data, { color = '#749477', fill = true } = {}) {
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-    if (!rect.width) return;
-    canvas.width = Math.round(rect.width * dpr); canvas.height = Math.round(rect.height * dpr);
-    const ctx = canvas.getContext('2d'); ctx.scale(dpr, dpr);
-    const w = rect.width, h = rect.height, left = 7, right = 8, top = 8, bottom = 8;
-    const cw = w - left - right, ch = h - top - bottom;
-    ctx.clearRect(0, 0, w, h);
-    [0, 25, 50, 75].forEach(val => { const y = top + ch - val / 75 * ch; ctx.beginPath(); ctx.strokeStyle = '#eef0eb'; ctx.lineWidth = 1; ctx.setLineDash([3, 4]); ctx.moveTo(left, y); ctx.lineTo(w - right, y); ctx.stroke(); });
-    if (!data.length) return;
-    const pts = data.map((d, i) => ({ x: left + (data.length === 1 ? cw / 2 : i * cw / (data.length - 1)), y: top + ch - d.score / 75 * ch }));
-    ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
-    if (fill && pts.length > 1) { ctx.lineTo(pts.at(-1).x, top + ch); ctx.lineTo(pts[0].x, top + ch); ctx.closePath(); const gradient = ctx.createLinearGradient(0, top, 0, top + ch); gradient.addColorStop(0, color + '30'); gradient.addColorStop(1, color + '02'); ctx.fillStyle = gradient; ctx.fill(); }
-    ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.strokeStyle = color; ctx.lineWidth = 2.3; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
-    pts.forEach((p, i) => { ctx.beginPath(); ctx.arc(p.x, p.y, i === pts.length - 1 ? 4 : 2.8, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = color; ctx.lineWidth = i === pts.length - 1 ? 2.3 : 1.5; ctx.stroke(); });
-  }
-  function drawCharts() {
-    drawChart($('#progressChart'), state.history.slice(-7));
-    drawChart($('#historyChart'), state.history);
-    drawChart($('#adminChart'), [{ score:43 },{ score:41 },{ score:47 },{ score:42 },{ score:39 },{ score:38 }], { color:'#8a879e' });
-  }
-  let activePage = 'home';
-  function navigate(page) {
-    if (page === 'admin') return;
-    if (page === 'checkin') {
-      activePage = 'home';
-      $$('.page-section').forEach(p => p.classList.remove('active'));
-      $('#homePage').classList.add('active');
-      $$('.nav-link').forEach(a => a.classList.toggle('active', a.dataset.page === 'checkin'));
-      $('#pageTitle').textContent = 'Check-in';
-      $('#sidebar').classList.remove('open');
-      openCheckin();
-      return;
-    }
-    activePage = page;
-    $$('.page-section').forEach(p => p.classList.remove('active'));
-    $(`#${page}Page`)?.classList.add('active');
-    $$('.nav-link').forEach(a => a.classList.toggle('active', a.dataset.page === page));
-    $('#pageTitle').textContent = ({ home:'Overview', checkin:'Check-in', history:'My progress', support:'Support & resources' })[page] || 'Overview';
-    $('#sidebar').classList.remove('open');
-    requestAnimationFrame(drawCharts);
-  }
-  function showToast(message) { const el = $('#toast'); el.textContent = message; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2800); }
-  function openModal(id) { $(`#${id}`).classList.remove('hidden'); }
-  function closeModal(id) {
-    $(`#${id}`).classList.add('hidden');
-    if (id === 'checkinModal' && activePage === 'home') {
-      $('#pageTitle').textContent = 'Overview';
-      $$('.nav-link').forEach(a => a.classList.toggle('active', a.dataset.page === 'home'));
-    }
-  }
-  function openCheckin() { questionIndex = 0; answers = []; renderQuestion(); openModal('checkinModal'); }
-  function renderQuestion() {
-    const q = questions[questionIndex], content = $('#questionContent');
-    $('#stepLabel').textContent = `A MOMENT FOR YOU · ${questionIndex + 1} OF ${questions.length}`;
-    $('#progressFill').style.width = `${(questionIndex + 1) / questions.length * 100}%`;
-    content.innerHTML = `<div class="question-eyebrow">${['STRESS','SLEEP','WORKLOAD','MOTIVATION','RECOVERY'][questionIndex]} CHECK-IN</div><h2 class="question-title" id="modalTitle">${escapeHtml(q.title)}</h2><p class="question-help">${escapeHtml(q.help)}</p><div class="answer-list">${q.answers.map((answer, i) => `<button type="button" class="answer-option ${answers[questionIndex] === i ? 'selected' : ''}" data-answer="${i}"><span class="option-dot"></span><span>${escapeHtml(answer)}</span><span class="answer-score">${i + 1}</span></button>`).join('')}</div><div class="question-nav">${questionIndex ? '<button class="back-button" id="questionBack">← Back</button>' : '<span class="question-help">Your answers are just for you.</span>'}<button class="button button-primary" id="questionNext" ${answers[questionIndex] === undefined ? 'disabled style="opacity:.5;cursor:not-allowed"' : ''}>${questionIndex === questions.length - 1 ? 'See my pulse' : 'Continue'} <span class="button-arrow">→</span></button></div>`;
-    $$('.answer-option', content).forEach(button => button.addEventListener('click', () => { answers[questionIndex] = Number(button.dataset.answer); renderQuestion(); }));
-    $('#questionBack')?.addEventListener('click', () => { questionIndex--; renderQuestion(); });
-    $('#questionNext').addEventListener('click', () => { if (answers[questionIndex] === undefined) return; if (questionIndex < questions.length - 1) { questionIndex++; renderQuestion(); } else finishCheckin(); });
-  }
-  function finishCheckin() {
-    const score = answers.reduce((sum, value) => sum + (value + 1) * 3, 0);
-    const lvl = level(score);
-    state.history.push({ score, date: todayISO(), label: 'Today' }); state.role = 'student'; persist();
-    closeModal('checkinModal'); render(); navigate('home');
-    showToast(`Your pulse is ${lvl.toLowerCase()} — thank you for checking in.`);
-  }
-  function setAuthMode(mode) {
-    authMode = mode;
-    $$('.auth-tab').forEach(tab => tab.classList.toggle('active', tab.dataset.auth === mode));
-    $('#authName').classList.toggle('hidden', mode !== 'register');
-    $('#nameLabel').classList.toggle('hidden', mode !== 'register');
-    $('#authName').required = mode === 'register';
-    $('#authTitle').innerHTML = mode === 'login' ? 'Welcome back<span class="heading-dot">.</span>' : 'A space for you<span class="heading-dot">.</span>';
-    $('#authSubmit').innerHTML = `${mode === 'login' ? 'Sign in' : 'Create my account'} <span class="button-arrow">↗</span>`;
-    $('#authPassword').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
-    $('#authError').textContent = '';
-  }
-  $('#authForm').addEventListener('submit', event => {
-    event.preventDefault(); const email = $('#authEmail').value.trim().toLowerCase(), pass = $('#authPassword').value;
-    let accounts = {}; try { accounts = JSON.parse(localStorage.getItem(`${STORE_KEY}:accounts`) || '{}'); } catch (_) {}
-    if (authMode === 'register') {
-      if (accounts[email]) { $('#authError').textContent = 'An account with this email already exists. Sign in instead.'; return; }
-      const name = $('#authName').value.trim(); accounts[email] = { name, pass };
-      try { localStorage.setItem(`${STORE_KEY}:accounts`, JSON.stringify(accounts)); } catch (_) {}
-      state = { name, email, role:'student', history:[{ score:32, date:todayISO(), label:'Today' }], custom:true }; persist();
-    } else {
-      const account = accounts[email];
-      if (!account || account.pass !== pass) { $('#authError').textContent = 'We couldn’t find that sign-in. Try the demo student or create an account.'; return; }
-      const saved = JSON.parse(localStorage.getItem(`${STORE_KEY}:user:${email}`) || 'null');
-      state = saved || { name:account.name, email, role:'student', history:[{ score:32, date:todayISO(), label:'Today' }], custom:true };
-    }
-    persist(); closeModal('authModal'); render(); showToast(`Welcome${state.name ? `, ${state.name.split(' ')[0]}` : ''}. This is your space.`);
-  });
-  $('#demoSignin').addEventListener('click', () => { state = { name:'Alex Morgan', email:'alex@kindred.demo', role:'student', history:sampleHistory.map(x=>({...x})), custom:false }; persist(); closeModal('authModal'); render(); showToast('Welcome back, Alex.'); });
-  $('#roleSwitch').addEventListener('click', () => {
-    state.role = state.role === 'admin' ? 'student' : 'admin'; persist();
-    $$('.page-section').forEach(p => p.classList.remove('active'));
-    if (state.role === 'admin') { $('#adminPage').classList.add('active'); $('#pageTitle').textContent = 'Counsellor overview'; }
-    else { activePage = 'home'; $('#homePage').classList.add('active'); $('#pageTitle').textContent = 'Overview'; $$('.nav-link').forEach(a => a.classList.toggle('active', a.dataset.page === 'home')); }
-    render(); requestAnimationFrame(drawCharts);
-  });
-  $('#profileButton').addEventListener('click', () => openModal('authModal'));
-  $('#accountButton').addEventListener('click', () => { setAuthMode('login'); openModal('authModal'); });
-  $('#startCheckin').addEventListener('click', openCheckin);
-  $$('.nav-link').forEach(link => link.addEventListener('click', event => { event.preventDefault(); navigate(link.dataset.page); }));
-  $$('[data-nav]').forEach(link => link.addEventListener('click', event => { event.preventDefault(); navigate(link.dataset.nav); }));
-  $$('[data-close]').forEach(button => button.addEventListener('click', () => closeModal(button.dataset.close)));
-  $$('.modal-backdrop').forEach(backdrop => backdrop.addEventListener('click', event => { if (event.target === backdrop) closeModal(backdrop.id); }));
-  $$('.auth-tab').forEach(tab => tab.addEventListener('click', () => setAuthMode(tab.dataset.auth)));
-  $('#mobileMenu').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
-  $('#breathButton').addEventListener('click', () => { openModal('breathModal'); let phase = 0; const phases = [['Breathe in','Take a slow breath in. You have time.'],['Breathe out','Let your shoulders soften as you breathe out.']]; clearInterval(breathTimer); breathTimer = setInterval(() => { phase = 1 - phase; $('#breathPhase').textContent = phases[phase][0]; $('#breathCaption').textContent = phases[phase][1]; }, 4000); });
-  $('#restButton').addEventListener('click', () => showToast('A gentle reminder: pause, stretch, and drink some water.'));
-  $('.dismiss-disclaimer').addEventListener('click', () => $('.disclaimer').remove());
-  window.addEventListener('resize', () => requestAnimationFrame(drawCharts));
-  render();
+  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(state));if(state.email)localStorage.setItem(`${KEY}:user:${state.email}`,JSON.stringify(state))}catch{}};
+  const score=()=>state.history.at(-1)?.score||32;
+  const level=n=>n<=35?'Low':n<=55?'Moderate':'High';
+  const color=l=>l==='Low'?'#749477':l==='Moderate'?'#bd984e':'#b86c60';
+  function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2700)}
+  function showView(id){if(id==='checkin'){viewCheckin();return}if(id==='planner')renderPlanner();$$('.view').forEach(v=>v.classList.toggle('active',v.id===id));$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===id));$('#crumbTitle').textContent=({overview:'Overview',planner:'Study planner',progress:'My progress',support:'Support & resources',counsellor:'Counsellor overview'})[id]||'Overview';$('#sidebar').classList.remove('open');requestAnimationFrame(drawCharts)}
+  function draw(canvas,data,colorValue='#749477') {if(!canvas)return;const r=canvas.getBoundingClientRect();if(!r.width)return;const dpr=devicePixelRatio||1;canvas.width=r.width*dpr;canvas.height=r.height*dpr;const c=canvas.getContext('2d');c.scale(dpr,dpr);const w=r.width,h=r.height,l=8,t=8,b=8,cw=w-l-8,ch=h-t-b;c.clearRect(0,0,w,h);[0,25,50,75].forEach(v=>{let y=t+ch-v/75*ch;c.beginPath();c.setLineDash([3,4]);c.strokeStyle='#edf0ea';c.moveTo(l,y);c.lineTo(w-8,y);c.stroke()});if(!data.length)return;const pts=data.map((x,i)=>({x:l+(data.length===1?cw/2:i*cw/(data.length-1)),y:t+ch-x.score/75*ch}));c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y));if(pts.length>1){c.lineTo(pts.at(-1).x,t+ch);c.lineTo(pts[0].x,t+ch);c.closePath();let g=c.createLinearGradient(0,t,0,t+ch);g.addColorStop(0,colorValue+'35');g.addColorStop(1,colorValue+'00');c.fillStyle=g;c.fill()}c.beginPath();pts.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y));c.strokeStyle=colorValue;c.lineWidth=2.3;c.lineJoin='round';c.lineCap='round';c.stroke();pts.forEach((p,i)=>{c.beginPath();c.arc(p.x,p.y,i===pts.length-1?4:2.8,0,7);c.fillStyle='white';c.fill();c.strokeStyle=colorValue;c.lineWidth=2;c.stroke()})}
+  function drawCharts(){draw($('#chart'),state.history.slice(-7));draw($('#chartBig'),state.history)}
+  function renderHome(){const n=score(),l=level(n),texts={Low:['You’re finding<br>your rhythm.','Keep protecting the small things that help you feel like you.','Rest is part<br>of the plan.','You don’t have to earn a break. Try a short walk between study sessions today.'],Moderate:['A lot is on<br>your plate.','A small reset today can make the next step feel more manageable.','Make room for<br>one small win.','Choose one task to finish, then let yourself take a proper break.'],High:['You deserve<br>some support.','You don’t need to carry all of this by yourself. Reaching out is a good next step.','You don’t have<br>to do this alone.','Consider talking with someone you trust or a campus counsellor. You deserve care.']};$('#score').textContent=n;$('#ring').style.background=`conic-gradient(${color(l)} ${Math.round(n/75*360)}deg,#edf0e9 0)`;$('#level').className=`level ${l.toLowerCase()}`;$('#level').textContent=`● ${l.toUpperCase()}`;$('#pulseTitle').innerHTML=texts[l][0];$('#pulseCopy').textContent=texts[l][1];$('#reminderTitle').innerHTML=texts[l][2];$('#reminderCopy').textContent=texts[l][3];$('#lastCheck').textContent=`Last check-in · ${fmt(state.history.at(-1).date)}`;$('#today').textContent=new Date().toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});$('#profileName').textContent=state.name;$('#avatar').textContent=(state.name||'S')[0].toUpperCase();$('#roleToggle').innerHTML=`<i></i> ${state.role==='student'?'Student':'Counsellor'} view⌄`;$('#crumbTitle').textContent=state.role==='admin'?'Counsellor overview':'Overview';if(state.role==='admin')showView('counsellor');drawCharts()}
+  const typeLabel=t=>({exam:'Exam',assignment:'Assignment',study:'Study',class:'Class',break:'Break'}[t]||t);
+  function renderPlanner(){let start=weekStart(today);start.setDate(start.getDate()+weekOffset*7);const end=shift(start,6);$('#weekLabel').textContent=`${fmt(iso(start))} – ${fmt(iso(end),{month:'short',day:'numeric',year:'numeric'})}`;const days=Array.from({length:7},(_,i)=>shift(start,i));$('#weekGrid').innerHTML=days.map(d=>{const dayEvents=state.events.filter(e=>e.date===iso(d)).sort((a,b)=>a.time.localeCompare(b.time));return `<div class="day-column ${iso(d)===iso(today)?'today':''}"><div class="day-head"><small>${d.toLocaleDateString(undefined,{weekday:'short'}).toUpperCase()}</small><b>${d.getDate()}</b></div>${dayEvents.length?dayEvents.map(e=>`<button class="event-chip ${esc(e.type)}" data-delete="${esc(e.id)}" title="Select to remove"><b>${esc(e.title)}</b><small>${esc(e.time)} · ${e.duration}m</small></button>`).join(''):'<div class="empty-day">A little room<br>to breathe.</div>'}</div>`}).join('');$$('[data-delete]').forEach(b=>b.onclick=()=>{const e=state.events.find(x=>x.id===b.dataset.delete);if(e&&confirm(`Remove “${e.title}” from your timetable?`)){state.events=state.events.filter(x=>x.id!==e.id);save();renderPlanner();toast('Removed from your week.')}});const upcoming=state.events.filter(e=>['exam','assignment'].includes(e.type)&&e.date>=iso(today)).sort((a,b)=>a.date.localeCompare(b.date));$('#milestoneList').innerHTML=upcoming.length?upcoming.slice(0,4).map(e=>`<div class="milestone"><i class="milestone-dot" style="background:${e.type==='exam'?'#c87868':'#c3a05c'}"></i><div><b>${esc(e.title)}</b><small>${esc(e.subject||typeLabel(e.type))} · ${fmt(e.date,{weekday:'short',month:'short',day:'numeric'})}</small></div><button data-delete="${esc(e.id)}" title="Remove">×</button></div>`).join(''):'<div class="empty-milestones">Add an exam or assignment to keep important dates in sight.</div>';$$('#milestoneList [data-delete]').forEach(b=>b.onclick=()=>{state.events=state.events.filter(e=>e.id!==b.dataset.delete);save();renderPlanner()})}
+  function openEvent(date=iso(today),type='study'){const f=$('#eventForm');f.reset();f.elements.date.value=date;f.elements.type.value=type;f.elements.time.value=type==='break'?'13:00':'10:00';$('#eventModal').classList.remove('hidden')}
+  function overlapping(date,time,duration){const startMin=time.split(':').reduce((a,x)=>a*60+Number(x),0),endMin=startMin+duration;return state.events.some(e=>{if(e.date!==date)return false;const st=e.time.split(':').reduce((a,x)=>a*60+Number(x),0);return startMin<st+Number(e.duration)&&endMin>st})}
+  function makePlan(){const exam=state.events.find(e=>e.id===$('#examSelect').value);if(!exam){toast('Add an exam first to build a study plan.');return}const n=Math.max(0,Math.ceil((new Date(exam.date+'T12:00')-today)/86400000));if(n===0){toast('This exam is today. Take a breath and review what feels most useful.');return}const planned=[],slots=['17:00','18:15','15:30','19:00'];let cursor=new Date(exam.date+'T12:00');cursor.setDate(cursor.getDate()-1);const earliest=shift(today,0);let daysTried=0;while(planned.length<Math.min(5,n)&&daysTried<n+3){const date=iso(cursor);if(date<iso(earliest))break;const sessionsToday=planned.filter(x=>x.date===date).length;if(date!==exam.date&&sessionsToday===0){for(const time of slots){if(!overlapping(date,time,45)){const session={id:crypto.randomUUID(),title:`${exam.subject||exam.title} · study`,type:'study',subject:exam.subject||'',date,time,duration:45,priority:'Normal',generated:true};planned.push(session);break}}}cursor.setDate(cursor.getDate()-1);daysTried++}if(!planned.length){toast('Your timetable is full before this exam. Add a free slot and try again.');return}state.events.push(...planned);save();hide('planModal');renderPlanner();toast(`Added ${planned.length} short study sessions. Your breaks stay yours.`)}
+  function openPlan(){const exams=state.events.filter(e=>e.type==='exam'&&e.date>=iso(today)).sort((a,b)=>a.date.localeCompare(b.date));$('#examSelect').innerHTML=exams.map(e=>`<option value="${esc(e.id)}">${esc(e.title)} · ${fmt(e.date,{month:'short',day:'numeric'})}</option>`).join('');if(!exams.length)$('#examSelect').innerHTML='<option value="">No upcoming exams yet</option>';$('#planModal').classList.remove('hidden')}
+  function viewCheckin(){qIndex=0;qAnswers=[];renderQuestion();$$('.view').forEach(v=>v.classList.toggle('active',v.id==='checkin'));$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view==='checkin'));$('#crumbTitle').textContent='Check-in';$('#sidebar').classList.remove('open')}
+  function renderQuestion(){const [title,help,answers]=qs[qIndex];$('#questionnaire').innerHTML=`<div class="eyebrow">A MOMENT FOR YOU · ${qIndex+1} OF ${qs.length}</div><div class="q-progress"><i style="width:${(qIndex+1)/qs.length*100}%"></i></div><h2>${esc(title)}</h2><p>${esc(help)}</p><div class="answers">${answers.map((a,i)=>`<button class="answer ${qAnswers[qIndex]===i?'selected':''}" data-answer="${i}">${esc(a)}</button>`).join('')}</div><div class="q-controls"><button class="primary" id="qNext" ${qAnswers[qIndex]===undefined?'disabled':''}>${qIndex===qs.length-1?'See my pulse':'Continue'} →</button></div>`;$$('[data-answer]').forEach(b=>b.onclick=()=>{qAnswers[qIndex]=Number(b.dataset.answer);renderQuestion()});$('#qNext').onclick=()=>{if(qAnswers[qIndex]===undefined)return;if(++qIndex<qs.length)renderQuestion();else finishCheckin()}}
+  function finishCheckin(){const n=qAnswers.reduce((s,a)=>s+(a+1)*3,0);state.history.push({score:n,date:iso(today)});save();$('#resultScore').textContent=n;const l=level(n),txt={Low:['You’re finding your rhythm.','Keep protecting the small things that help you feel like you.'],Moderate:['A lot is on your plate.','Try choosing one task and one restorative break for today.'],High:['You deserve some support.','Consider talking with someone you trust or a campus counsellor. You deserve care.']}[l];$('#resultLevel').className=`level ${l.toLowerCase()}`;$('#resultLevel').textContent=`● ${l.toUpperCase()}`;$('#resultTitle').textContent=txt[0];$('#resultCopy').textContent=txt[1];$('#resultTips').innerHTML=`<span>Score guide: 15–35 Low · 36–55 Moderate · 56–75 High</span><span>This reflection is not a diagnosis.</span>`;$('#resultModal').classList.remove('hidden');renderHome();showView('overview')}
+  function hide(id){$('#'+id).classList.add('hidden')}
+  $$('[data-view]').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));
+  $('#menu').onclick=()=>$('#sidebar').classList.toggle('open');$('#profile').onclick=()=>$('#authModal').classList.remove('hidden');$('#signIn').onclick=()=>$('#authModal').classList.remove('hidden');
+  let authMode='login';
+  function setAuthMode(mode){authMode=mode;$('#authHeading').innerHTML=mode==='login'?'Welcome back<span>.</span>':'A space for you<span>.</span>';$('#authSubmit').textContent=mode==='login'?'Sign in ↗':'Create account ↗';$('#authNameLabel').classList.toggle('hidden',mode!=='register');$('#authForm').elements.name.required=mode==='register';$('#authError').textContent=''}
+  $('#loginTab').onclick=()=>setAuthMode('login');$('#registerTab').onclick=()=>setAuthMode('register');
+  $('#authForm').onsubmit=e=>{e.preventDefault();const f=e.currentTarget.elements,email=f.email.value.trim().toLowerCase(),pass=f.password.value;let accounts={};try{accounts=JSON.parse(localStorage.getItem(`${KEY}:accounts`)||'{}')}catch{}if(authMode==='register'){if(accounts[email]){$('#authError').textContent='That email already has an account. Sign in instead.';return}accounts[email]={name:f.name.value.trim(),password:pass};try{localStorage.setItem(`${KEY}:accounts`,JSON.stringify(accounts))}catch{}state={name:accounts[email].name,email,role:'student',history:[{score:32,date:iso(today)}],events:[]};save()}else{if(!accounts[email]||accounts[email].password!==pass){$('#authError').textContent='We couldn’t find that sign-in. Try creating a local account.';return}try{state=JSON.parse(localStorage.getItem(`${KEY}:user:${email}`))||null}catch{state=null}state=state||{name:accounts[email].name,email,role:'student',history:[{score:32,date:iso(today)}],events:[]};save()}$('#authForm').reset();hide('authModal');renderHome();renderPlanner();showView('overview');toast(`Welcome${state.name?`, ${state.name.split(' ')[0]}`:''}. Your space is ready.`)};
+  $('#roleToggle').onclick=()=>{state.role=state.role==='admin'?'student':'admin';save();if(state.role==='admin')showView('counsellor');else showView('overview');renderHome()};
+  $('#prevWeek').onclick=()=>{weekOffset--;renderPlanner()};$('#nextWeek').onclick=()=>{weekOffset++;renderPlanner()};$('#addEvent').onclick=()=>openEvent();$('#addMilestone').onclick=()=>openEvent(iso(today),'exam');$('#addBreak').onclick=()=>openEvent(iso(today),'break');$('#makePlan').onclick=openPlan;$('#generatePlan').onclick=makePlan;
+  $('#eventForm').addEventListener('submit',e=>{e.preventDefault();const f=e.currentTarget.elements;const event={id:crypto.randomUUID(),title:f.title.value.trim(),type:f.type.value,subject:f.subject.value.trim(),date:f.date.value,time:f.time.value,duration:Number(f.duration.value),priority:f.priority.value};if(overlapping(event.date,event.time,event.duration)){if(!confirm('This overlaps another item. Add it anyway?'))return}state.events.push(event);save();hide('eventModal');renderPlanner();toast('Added to your week. Make sure to leave time to recharge.')});
+  $$('[data-close]').forEach(b=>b.onclick=()=>{hide(b.dataset.close);if(b.dataset.close==='resultModal')showView('overview')});$$('.shade').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)hide(m.id)}));
+  $('#breath').onclick=()=>$('#breathModal').classList.remove('hidden');window.addEventListener('resize',()=>requestAnimationFrame(drawCharts));
+  // Seed a small, clearly editable demo timetable for an inviting first view.
+  if(!localStorage.getItem(KEY)&&!state.events.length){state.events=[{id:crypto.randomUUID(),title:'Seminar',type:'class',subject:'Psychology',date:iso(shift(today,1)),time:'10:00',duration:60},{id:crypto.randomUUID(),title:'Study · Biology',type:'study',subject:'Biology',date:iso(shift(today,2)),time:'16:00',duration:45},{id:crypto.randomUUID(),title:'Statistics midterm',type:'exam',subject:'Statistics',date:iso(shift(today,9)),time:'09:00',duration:120},{id:crypto.randomUUID(),title:'Take a proper break',type:'break',subject:'',date:iso(shift(today,3)),time:'13:00',duration:30}];save()}
+  renderHome();renderPlanner();
 })();
